@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Fang die Punkte!</title>
+<style>
+body {
+    margin: 0;
+    padding: 0;
+    background: linear-gradient(to right, #6a11cb, #2575fc);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    font-family: Arial, sans-serif;
+    overflow: hidden;
+    touch-action: manipulation;
+}
+
+h1 { color: #fff; margin: 20px 0 10px 0; text-shadow: 2px 2px 4px rgba(0,0,0,0.3); }
+
+#score, #timer, #level { color: #fff; font-size: 24px; margin: 5px; }
+
+.point {
+    position: absolute;
+    width: 60px;
+    height: 60px;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: bold;
+    font-size: 20px;
+    cursor: pointer;
+    user-select: none;
+    animation: pop 0.2s;
+    box-shadow: 0 0 10px #fff;
+    transition: transform 0.2s, opacity 0.3s;
+}
+
+.point.yellow { background-color: #ffdd57; }
+.point.green { background-color: #57ff5d; }
+.point.red { background-color: #ff5757; }
+.point.blue { background-color: #57d1ff; }
+
+@keyframes pop { 0% { transform: scale(0); } 100% { transform: scale(1); } }
+
+#gameOver { color: #fff; font-size: 28px; display: none; text-align: center; text-shadow: 2px 2px 6px rgba(0,0,0,0.5); }
+
+button { padding: 10px 20px; font-size: 20px; margin-top: 10px; border: none; border-radius: 10px; background-color: #ffdd57; color: #333; cursor: pointer; transition: 0.2s; }
+button:hover { background-color: #ffe87f; }
+
+#highscores { margin-top: 20px; color: #fff; font-size: 20px; text-align: center; }
+#highscores ul { list-style: none; padding: 0; margin: 0; }
+#highscores li { margin: 3px 0; }
+
+/* Funken-Partikel */
+.particle {
+    position: absolute;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    pointer-events: none;
+    opacity: 1;
+}
+</style>
+</head>
+<body>
+
+<h1>Fang die Punkte!</h1>
+<div id="score">Punkte: 0</div>
+<div id="timer">Zeit: 30</div>
+<div id="level">Level: 1</div>
+
+<div id="gameOver">
+    <div id="finalScore"></div>
+    <div>
+        Name: <input type="text" id="playerName" placeholder="Dein Name">
+        <button id="saveScore">Speichern</button>
+    </div>
+    <button onclick="startGame()">Neu starten</button>
+</div>
+
+<div id="highscores">
+    <h2>Bestenliste</h2>
+    <ul id="scoreList"></ul>
+</div>
+
+<!-- Sounds -->
+<audio id="pointSound" src="https://www.soundjay.com/button/beep-07.wav" preload="auto"></audio>
+<audio id="powerupSound" src="https://www.soundjay.com/button/button-3.mp3" preload="auto"></audio>
+
+<script>
+let score = 0;
+let timeLeft = 30;
+let level = 1;
+let gameInterval, spawnInterval, countdownInterval;
+let activePoints = [];
+const maxTime = 30;
+let spawnRate = 700;
+
+// Highscores laden
+function loadHighscores() {
+    const scores = JSON.parse(localStorage.getItem('highscores') || '[]');
+    const list = document.getElementById('scoreList');
+    list.innerHTML = '';
+    scores.sort((a,b) => b.score - a.score).slice(0,5).forEach(s => {
+        const li = document.createElement('li');
+        li.textContent = `${s.name}: ${s.score}`;
+        list.appendChild(li);
+    });
+}
+
+// Punkt erzeugen
+function randomPosition(size) {
+    const x = Math.random() * (window.innerWidth - size);
+    const y = Math.random() * (window.innerHeight - size - 150) + 50;
+    return {x, y};
+}
+
+function createParticle(x, y, color) {
+    const particle = document.createElement('div');
+    particle.className = 'particle';
+    particle.style.backgroundColor = color;
+    particle.style.left = x + 'px';
+    particle.style.top = y + 'px';
+    document.body.appendChild(particle);
+
+    let dx = (Math.random()-0.5)*4;
+    let dy = (Math.random()-0.5)*4;
+    let life = 20;
+    const interval = setInterval(() => {
+        if(life-- <= 0) {
+            clearInterval(interval);
+            particle.remove();
+            return;
+        }
+        particle.style.left = (parseFloat(particle.style.left) + dx) + 'px';
+        particle.style.top = (parseFloat(particle.style.top) + dy) + 'px';
+        particle.style.opacity = life/20;
+    }, 20);
+}
+
+function createPoint() {
+    const point = document.createElement('div');
+    point.classList.add('point');
+
+    const rand = Math.random();
+    let value = 1;
+    if(rand < 0.05) { point.classList.add('blue'); value = 5; }         // Power-Up
+    else if(rand < 0.15) { point.classList.add('red'); value = -2; }   // Negativ
+    else if(rand < 0.35) { point.classList.add('green'); value = 3; }  // Bonus
+    else { point.classList.add('yellow'); value = 1; }                  // Standard
+
+    point.dataset.value = value;
+    point.textContent = value > 0 ? `+${value}` : `${value}`;
+
+    const pos = randomPosition(60);
+    point.style.left = pos.x + 'px';
+    point.style.top = pos.y + 'px';
+
+    point.addEventListener('click', () => {
+        score += value;
+        if(value > 0) document.getElementById(value === 5 ? 'powerupSound' : 'pointSound').play();
+        else document.getElementById('pointSound').play();
+        document.getElementById('score').textContent = 'Punkte: ' + score;
+
+        if(value === 5) { // Power-Up: Zeit max 30
+            timeLeft = Math.min(maxTime, timeLeft + 3);
+            document.getElementById('timer').textContent = 'Zeit: ' + timeLeft;
+        }
+
+        // Funken erzeugen
+        for(let i=0;i<6;i++) createParticle(pos.x+30, pos.y+30, point.className.split(' ')[1]);
+
+        // Punkt animiert verschwinden
+        point.style.transform = 'scale(2)';
+        point.style.opacity = 0;
+        setTimeout(()=>{ point.remove(); activePoints = activePoints.filter(p => p !== point); }, 200);
+
+    });
+
+    document.body.appendChild(point);
+    activePoints.push(point);
+
+    setTimeout(() => {
+        if(document.body.contains(point)) {
+            point.remove();
+            activePoints = activePoints.filter(p => p !== point);
+        }
+    }, 2000);
+}
+
+// Spiel starten
+function startGame() {
+    score = 0;
+    timeLeft = maxTime;
+    level = 1;
+    spawnRate = 700;
+    document.getElementById('score').textContent = 'Punkte: 0';
+    document.getElementById('timer').textContent = 'Zeit: ' + timeLeft;
+    document.getElementById('level').textContent = 'Level: ' + level;
+    document.getElementById('gameOver').style.display = 'none';
+
+    spawnInterval = setInterval(createPoint, spawnRate);
+
+    countdownInterval = setInterval(() => {
+        timeLeft--;
+        document.getElementById('timer').textContent = 'Zeit: ' + timeLeft;
+
+        const newLevel = Math.floor((maxTime - timeLeft)/15) + 1;
+        if(newLevel !== level) {
+            level = newLevel;
+            document.getElementById('level').textContent = 'Level: ' + level;
+            clearInterval(spawnInterval);
+            spawnRate = Math.max(200, spawnRate - 150);
+            spawnInterval = setInterval(createPoint, spawnRate);
+        }
+
+        if(timeLeft <= 0) endGame();
+    }, 1000);
+}
+
+// Spiel beenden
+function endGame() {
+    clearInterval(spawnInterval);
+    clearInterval(countdownInterval);
+    activePoints.forEach(p => p.remove());
+    activePoints = [];
+    document.getElementById('finalScore').textContent = 'Du hast ' + score + ' Punkte erreicht!';
+    document.getElementById('gameOver').style.display = 'block';
+}
+
+// Highscore speichern
+document.getElementById('saveScore').addEventListener('click', () => {
+    const name = document.getElementById('playerName').value.trim() || 'Spieler';
+    const scores = JSON.parse(localStorage.getItem('highscores') || '[]');
+    scores.push({name, score});
+    localStorage.setItem('highscores', JSON.stringify(scores));
+    loadHighscores();
+    document.getElementById('playerName').value = '';
+});
+
+loadHighscores();
+startGame();
+</script>
+
+</body>
+</html>
